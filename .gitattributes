@@ -1,0 +1,8 @@
+# Normalise line endings in the repository (LF), whatever the developer's OS.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.pdf binary
+*.ico binary

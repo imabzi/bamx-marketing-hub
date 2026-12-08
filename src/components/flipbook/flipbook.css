@@ -1,0 +1,133 @@
+/* Flipbook viewer (migrated from the Vite prototype). Everything is scoped
+   under .viewer-shell so it cannot leak into the admin UI.
+   Theming: --viewer-bg and --viewer-accent (set from workspace settings). */
+
+.viewer-shell {
+  --viewer-header: 74px;
+  --viewer-footer: 116px;
+  --viewer-ink: #171817;
+  --viewer-muted: #777873;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 560px;
+  overflow: hidden;
+  display: grid;
+  grid-template-rows: var(--viewer-header) minmax(0, 1fr) var(--viewer-footer);
+  grid-template-columns: minmax(0, 1fr);
+  color: var(--viewer-ink);
+  background:
+    radial-gradient(circle at 50% 42%, rgba(255,255,255,.92), rgba(255,255,255,0) 55%),
+    var(--viewer-bg, #efefec);
+}
+.viewer-shell:fullscreen { width: 100vw; height: 100vh; }
+.viewer-shell button { font: inherit; color: inherit; }
+.viewer-shell button:focus-visible,
+.viewer-shell a:focus-visible,
+.viewer-shell input:focus-visible { outline: 2px solid var(--viewer-accent, #9a6a46); outline-offset: 2px; }
+
+.viewer-shell .viewer-header { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 14px 22px; border-bottom: 1px solid rgba(24,24,22,.075); z-index: 50; }
+.viewer-shell .viewer-heading { display: flex; align-items: center; gap: 18px; min-width: 0; }
+.viewer-shell .viewer-heading-text { min-width: 0; }
+.viewer-shell .viewer-back { display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 14px 0 10px; border: 1px solid rgba(34,34,35,.16); color: inherit; text-decoration: none; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; white-space: nowrap; transition: background .2s, border-color .2s; flex: none; }
+.viewer-shell .viewer-back:hover { background: rgba(255,255,255,.7); border-color: rgba(34,34,35,.3); }
+.viewer-shell .viewer-back svg { width: 16px; height: 16px; }
+.viewer-shell .viewer-kicker { display: flex; align-items: center; gap: 8px; text-transform: uppercase; letter-spacing: .17em; font-size: 10px; font-weight: 750; color: var(--viewer-accent, #8b6e58); }
+.viewer-shell .viewer-kicker img { height: 16px; width: auto; display: block; }
+.viewer-shell .viewer-title { display: block; margin: 5px 0 0; max-width: min(46vw, 540px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font: 400 19px/1.15 var(--font-serif, Georgia, serif); letter-spacing: -.01em; }
+.viewer-shell .viewer-header-actions { display: flex; gap: 10px; align-items: center; }
+.viewer-shell .viewer-toolbar { height: 42px; padding: 4px; display: flex; align-items: center; gap: 1px; background: rgba(255,255,255,.88); box-shadow: 0 8px 26px rgba(20,20,18,.07); backdrop-filter: blur(16px); }
+.viewer-shell .icon-button { width: 34px; height: 34px; border: 0; background: transparent; display: grid; place-items: center; cursor: pointer; border-radius: 2px; text-decoration: none; }
+.viewer-shell .icon-button:hover { background: rgba(20,20,18,.06); }
+.viewer-shell .icon-button svg { width: 19px; height: 19px; }
+.viewer-shell .zoom-label { min-width: 42px; text-align: center; font-size: 10px; color: var(--viewer-muted); font-variant-numeric: tabular-nums; }
+.viewer-shell .toolbar-divider { width: 1px; height: 20px; background: #e2e2dd; margin: 0 3px; }
+.viewer-shell .viewer-close { background: rgba(255,255,255,.7); }
+.viewer-shell .viewer-action { height: 42px; padding: 0 14px; display: inline-flex; align-items: center; gap: 8px; border: 0; background: rgba(255,255,255,.88); box-shadow: 0 8px 26px rgba(20,20,18,.07); font-size: 12px; font-weight: 600; cursor: pointer; text-decoration: none; color: inherit; }
+.viewer-shell .viewer-action:hover { background: #fff; }
+.viewer-shell .viewer-action svg { width: 17px; height: 17px; }
+.viewer-shell .viewer-badge { padding: 4px 8px; font-size: 10px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; background: var(--viewer-ink); color: #fff; }
+
+.viewer-shell .book-stage { min-height: 0; display: grid; grid-template-columns: 64px minmax(0, 1fr) 64px; align-items: stretch; position: relative; }
+/* Flex + margin:auto (not grid centering) keeps a zoomed book scrollable on every side. */
+.viewer-shell .book-viewport { min-width: 0; min-height: 0; overflow: auto; display: flex; padding: 16px 14px; scrollbar-width: none; }
+.viewer-shell .book-viewport::-webkit-scrollbar { display: none; }
+/* Sized in px by FlipbookViewer to the PDF aspect ratio × zoom. */
+.viewer-shell .book-host { flex: none; margin: auto; position: relative; }
+
+/* page-flip book (HTML mode) */
+.viewer-shell .flipbook { width: 100%; height: 100%; filter: drop-shadow(0 24px 26px rgba(10,10,8,.15)); }
+/* page-flip's bundled CSS misspells this selector (.sft__wrapper). */
+.viewer-shell .flipbook .stf__wrapper { position: relative; width: 100%; height: 100%; }
+.viewer-shell .flipbook-page { background: #fff; overflow: hidden; }
+.viewer-shell .flipbook-page img { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; user-select: none; -webkit-user-select: none; -webkit-user-drag: none; }
+.viewer-shell .flipbook-page img:not([src]) { visibility: hidden; }
+/* Page not rendered yet: quiet shimmer instead of a blank. */
+.viewer-shell .flipbook-page.is-loading { background: linear-gradient(100deg, #fafaf8 30%, #f1f1ee 50%, #fafaf8 70%) 0 0 / 300% 100%; animation: flipbook-shimmer 1.4s ease-in-out infinite; }
+@keyframes flipbook-shimmer { to { background-position: -150% 0; } }
+@media (prefers-reduced-motion: reduce) { .viewer-shell .flipbook-page.is-loading { animation: none; } }
+/* Spine shading on open spreads. */
+.viewer-shell .flipbook .--landscape .flipbook-page::after { content: ""; position: absolute; top: 0; bottom: 0; width: 7%; pointer-events: none; }
+.viewer-shell .flipbook .--landscape .flipbook-page.--left::after { right: 0; background: linear-gradient(to left, rgba(0,0,0,.13), rgba(0,0,0,0)); }
+.viewer-shell .flipbook .--landscape .flipbook-page.--right::after { left: 0; background: linear-gradient(to right, rgba(0,0,0,.13), rgba(0,0,0,0)); }
+
+.viewer-shell .nav-button { border: 0; background: transparent; cursor: pointer; display: grid; place-items: center; opacity: .52; transition: opacity .16s ease, background .16s ease; z-index: 10; }
+.viewer-shell .nav-button:hover:not(:disabled) { opacity: 1; background: rgba(255,255,255,.25); }
+.viewer-shell .nav-button:disabled { opacity: .12; cursor: default; }
+.viewer-shell .nav-button svg { width: 25px; height: 25px; }
+
+.viewer-shell .viewer-footer { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 10px 28px 14px; border-top: 1px solid rgba(24,24,22,.065); }
+.viewer-shell .page-slider-wrap { width: min(760px, 76vw); }
+.viewer-shell .page-slider-label { text-align: center; font-size: 12px; font-weight: 620; font-variant-numeric: tabular-nums; letter-spacing: .04em; }
+.viewer-shell .page-slider-row { margin-top: 8px; display: grid; grid-template-columns: 28px 1fr 28px; align-items: center; gap: 10px; font-size: 9px; color: #848580; font-variant-numeric: tabular-nums; }
+.viewer-shell .page-slider { width: 100%; height: 16px; margin: 0; appearance: none; background: transparent; cursor: pointer; }
+.viewer-shell .page-slider::-webkit-slider-runnable-track { height: 2px; background: #c8c8c2; }
+.viewer-shell .page-slider::-webkit-slider-thumb { appearance: none; width: 12px; height: 12px; margin-top: -5px; border-radius: 50%; background: #232420; border: 3px solid #f1f1ee; box-shadow: 0 0 0 1px #232420; }
+.viewer-shell .page-slider::-moz-range-track { height: 2px; background: #c8c8c2; }
+.viewer-shell .page-slider::-moz-range-thumb { width: 8px; height: 8px; border-radius: 50%; background: #232420; border: 2px solid #f1f1ee; }
+.viewer-shell .viewer-hint { font-size: 9px; text-transform: uppercase; letter-spacing: .12em; color: #999a95; }
+
+@media (max-width: 720px) {
+  .viewer-shell { --viewer-header: 64px; --viewer-footer: 96px; min-height: 480px; }
+  .viewer-shell .viewer-header { padding: 10px 10px 10px 14px; gap: 8px; }
+  .viewer-shell .viewer-kicker { display: none; }
+  .viewer-shell .viewer-title { max-width: 30vw; margin: 0; font-size: 14px; }
+  .viewer-shell .viewer-heading { gap: 10px; }
+  .viewer-shell .viewer-back { width: 36px; height: 36px; padding: 0; justify-content: center; }
+  .viewer-shell .viewer-back span { display: none; }
+  .viewer-shell .viewer-header-actions { gap: 6px; }
+  .viewer-shell .viewer-toolbar { height: 40px; }
+  .viewer-shell .viewer-toolbar .zoom-label, .viewer-shell .viewer-toolbar .toolbar-divider, .viewer-shell .viewer-toolbar button:nth-of-type(3) { display: none; }
+  .viewer-shell .viewer-action { height: 40px; padding: 0 10px; }
+  .viewer-shell .viewer-action span { display: none; }
+  .viewer-shell .icon-button { width: 32px; height: 32px; }
+  .viewer-shell .book-stage { grid-template-columns: 36px minmax(0, 1fr) 36px; }
+  .viewer-shell .book-viewport { padding: 8px 2px; }
+  .viewer-shell .nav-button svg { width: 21px; height: 21px; }
+  .viewer-shell .viewer-footer { padding-inline: 12px; }
+  .viewer-shell .page-slider-wrap { width: min(88vw, 100%); }
+  .viewer-shell .viewer-hint { display: none; }
+}
+
+@media (max-height: 640px) and (orientation: landscape) {
+  .viewer-shell { --viewer-header: 54px; --viewer-footer: 70px; min-height: 0; }
+  .viewer-shell .viewer-kicker, .viewer-shell .viewer-hint { display: none; }
+  .viewer-shell .viewer-title { margin: 0; }
+  .viewer-shell .viewer-footer { gap: 4px; padding-block: 4px; }
+  .viewer-shell .page-slider-row { margin-top: 3px; }
+}
+
+/* Loading / error screen shown before the book is ready. */
+.viewer-status { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 32px; background: var(--viewer-bg, #efefec); color: #171817; }
+.viewer-status-panel { width: min(560px, 92vw); }
+.viewer-status-panel .viewer-kicker { display: block; text-transform: uppercase; letter-spacing: .17em; font-size: 10px; font-weight: 750; color: var(--viewer-accent, #8b6e58); }
+.viewer-status-panel h1 { margin: 10px 0 26px; font: 400 clamp(28px, 4vw, 44px)/1.1 var(--font-serif, Georgia, serif); letter-spacing: -.025em; }
+.viewer-status-panel p { color: #666763; line-height: 1.6; }
+.viewer-progress-track { height: 2px; background: #d6d6d1; overflow: hidden; }
+.viewer-progress-fill { height: 100%; background: #222320; transition: width .2s ease; }
+.viewer-progress-fill.is-indeterminate { width: 30% !important; animation: viewer-indeterminate 1.1s ease-in-out infinite alternate; }
+@keyframes viewer-indeterminate { from { transform: translateX(-10%); } to { transform: translateX(240%); } }
+.viewer-status-meta { margin-top: 11px; display: flex; justify-content: space-between; color: #777873; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
+.viewer-status-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 18px; }
+.viewer-status-panel button { border: 0; background: #142b33; color: #fff; padding: 12px 20px; cursor: pointer; font: inherit; }
+.viewer-status-actions a { padding: 11px 19px; border: 1px solid rgba(34,34,35,.25); color: inherit; text-decoration: none; }

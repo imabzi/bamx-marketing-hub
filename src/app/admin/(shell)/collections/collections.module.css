@@ -1,0 +1,15 @@
+.toolbar { display: flex; justify-content: flex-end; margin: -12px 0 20px; }
+.grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 20px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); overflow: hidden; display: flex; flex-direction: column; }
+.covers { position: relative; display: block; height: 190px; padding: 22px 28px; background: var(--surface-sunken); overflow: hidden; border-bottom: 1px solid var(--line); }
+.covers:focus-visible { outline: none; box-shadow: inset var(--focus-ring); }
+.coverImage { position: absolute; top: 22px; height: 146px; width: auto; max-width: 120px; object-fit: contain; background: #fff; box-shadow: 0 2px 4px rgba(0,0,0,.08), 0 12px 24px rgba(22,20,16,.14); transform-origin: bottom left; }
+.coverEmpty { height: 100%; display: grid; place-items: center; color: var(--faint); }
+.coverEmpty svg { width: 28px; height: 28px; }
+.body { padding: 16px 20px 18px; display: flex; flex-direction: column; gap: 6px; }
+.titleRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.name { font-family: var(--font-serif); font-size: 21px; font-weight: 400; }
+.name a { text-decoration: none; }
+.name a:hover { text-decoration: underline; }
+.description { color: var(--ink-2); font-size: var(--text-sm); }
+.error { color: var(--danger); font-size: var(--text-sm); }

@@ -1,0 +1,104 @@
+# Complete local/staging stack: PostgreSQL + MinIO (S3-compatible, private) +
+# one-off migrations + the app. For production, point DATABASE_URL and the
+# STORAGE_* variables at managed services instead (see README-DEPLOYMENT.md).
+#
+#   cp .env.example .env    # set AUTH_SECRET and either Microsoft SSO or ADMIN_LOGIN_EMAIL/ADMIN_PASSWORD_HASH
+#   docker compose up -d --build
+#   open http://localhost:3000
+
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: bamx
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bamx}
+      POSTGRES_DB: bamx_publications
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bamx -d bamx_publications"]
+      interval: 5s
+      retries: 10
+
+  minio:
+    image: minio/minio:latest
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${STORAGE_ACCESS_KEY:-bamx-storage}
+      MINIO_ROOT_PASSWORD: ${STORAGE_SECRET_KEY:-change-me-please}
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      retries: 10
+
+  # Creates the private bucket once (no anonymous access).
+  minio-init:
+    image: minio/mc:latest
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      sh -c "mc alias set local http://minio:9000 $${MINIO_USER} $${MINIO_PASSWORD} &&
+             mc mb --ignore-existing local/bamx-publications &&
+             mc anonymous set none local/bamx-publications"
+    environment:
+      MINIO_USER: ${STORAGE_ACCESS_KEY:-bamx-storage}
+      MINIO_PASSWORD: ${STORAGE_SECRET_KEY:-change-me-please}
+
+  # Applies database migrations and seeds the workspace, then exits.
+  migrate:
+    build:
+      context: .
+      target: builder
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://bamx:${POSTGRES_PASSWORD:-bamx}@db:5432/bamx_publications
+      WORKSPACE_SLUG: ${WORKSPACE_SLUG:-bamx}
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-}
+      NODE_ENV: production
+    command: sh -c "npx prisma migrate deploy && npx prisma db seed"
+
+  app:
+    build:
+      context: .
+      target: runner
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      minio-init:
+        condition: service_completed_successfully
+    ports:
+      - "3000:3000"
+    environment:
+      APP_URL: ${APP_URL:-http://localhost:3000}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      DATABASE_URL: postgresql://bamx:${POSTGRES_PASSWORD:-bamx}@db:5432/bamx_publications
+      WORKSPACE_SLUG: ${WORKSPACE_SLUG:-bamx}
+      AUTH_SECRET: ${AUTH_SECRET:?Set AUTH_SECRET in .env}
+      AUTH_MICROSOFT_CLIENT_ID: ${AUTH_MICROSOFT_CLIENT_ID:-}
+      AUTH_MICROSOFT_CLIENT_SECRET: ${AUTH_MICROSOFT_CLIENT_SECRET:-}
+      AUTH_MICROSOFT_TENANT_ID: ${AUTH_MICROSOFT_TENANT_ID:-}
+      # Administrator password sign-in (needed while Microsoft SSO is not configured).
+      # In this compose .env file wrap the hash in SINGLE quotes: ADMIN_PASSWORD_HASH='scrypt$...'
+      ADMIN_LOGIN_EMAIL: ${ADMIN_LOGIN_EMAIL:-}
+      ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH:-}
+      STORAGE_PROVIDER: s3
+      STORAGE_ENDPOINT: http://minio:9000
+      STORAGE_REGION: us-east-1
+      STORAGE_BUCKET: bamx-publications
+      STORAGE_ACCESS_KEY: ${STORAGE_ACCESS_KEY:-bamx-storage}
+      STORAGE_SECRET_KEY: ${STORAGE_SECRET_KEY:-change-me-please}
+      STORAGE_FORCE_PATH_STYLE: "true"
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-200}
+      GA_MEASUREMENT_ID: ${GA_MEASUREMENT_ID:-}
+
+volumes:
+  db-data:
+  minio-data:

@@ -1,0 +1,334 @@
+// BAMX Publications Hub data model.
+// Everything content-related belongs to a Workspace (shared organisation library);
+// users reach it through WorkspaceMember with a role.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  ADMIN
+  EDITOR
+  VIEWER
+}
+
+enum PublicationStatus {
+  DRAFT
+  PUBLISHED
+  UNPUBLISHED
+  ARCHIVED
+}
+
+enum ActivityAction {
+  PUBLICATION_CREATED
+  PDF_UPLOADED
+  PDF_REPLACED
+  PUBLICATION_PUBLISHED
+  PUBLICATION_UNPUBLISHED
+  PUBLICATION_ARCHIVED
+  PUBLICATION_RESTORED
+  METADATA_UPDATED
+  PUBLICATION_DELETED
+  VERSION_RESTORED
+  COLLECTION_CREATED
+  COLLECTION_UPDATED
+  COLLECTION_DELETED
+  MEMBER_ADDED
+  MEMBER_ROLE_CHANGED
+  MEMBER_REMOVED
+  SETTINGS_UPDATED
+  PODCAST_CREATED
+  PODCAST_UPDATED
+  PODCAST_PUBLISHED
+  PODCAST_UNPUBLISHED
+  PODCAST_ARCHIVED
+  PODCAST_DELETED
+  SOCIAL_POST_CREATED
+  SOCIAL_POST_UPDATED
+  SOCIAL_POST_PUBLISHED
+  SOCIAL_POST_UNPUBLISHED
+  SOCIAL_POST_ARCHIVED
+  SOCIAL_POST_DELETED
+}
+
+/// Lifecycle of homepage content other than publications (podcasts, social posts).
+enum ContentStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum SocialPlatform {
+  INSTAGRAM
+  LINKEDIN
+  YOUTUBE
+  FACEBOOK
+  X
+  TIKTOK
+}
+
+enum AnalyticsEventType {
+  VIEW // a session opened the publication
+  PAGE_VIEW // a page became visible (deduplicated per session in reports)
+  PAGE_TURN // the reader turned a page/spread
+}
+
+model Workspace {
+  id                   String   @id @default(cuid())
+  name                 String
+  slug                 String   @unique
+  publicBaseUrl        String?
+  defaultAllowDownload Boolean  @default(false)
+  defaultListed        Boolean  @default(true)
+  defaultLanguage      String   @default("en")
+  analyticsEnabled     Boolean  @default(true)
+  accentColor          String   @default("#B98266")
+  viewerBackground     String   @default("#F5F4F0")
+  logoStorageKey       String?
+  /// Users signing in with SSO from these e-mail domains join automatically with `autoJoinRole`.
+  allowedEmailDomains  String[] @default([])
+  autoJoinRole         Role     @default(VIEWER)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  members      WorkspaceMember[]
+  collections  Collection[]
+  publications Publication[]
+  uploads      Upload[]
+  activity     ActivityLog[]
+  podcasts     Podcast[]
+  socialPosts  SocialPost[]
+}
+
+model User {
+  id          String    @id @default(cuid())
+  email       String    @unique
+  name        String?
+  avatarUrl   String?
+  lastLoginAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  memberships         WorkspaceMember[]
+  createdPublications Publication[]        @relation("PublicationCreatedBy")
+  updatedPublications Publication[]        @relation("PublicationUpdatedBy")
+  uploadedVersions    PublicationVersion[]
+  uploads             Upload[]
+  activity            ActivityLog[]
+  createdPodcasts     Podcast[]            @relation("PodcastCreatedBy")
+  updatedPodcasts     Podcast[]            @relation("PodcastUpdatedBy")
+  createdSocialPosts  SocialPost[]         @relation("SocialPostCreatedBy")
+  updatedSocialPosts  SocialPost[]         @relation("SocialPostUpdatedBy")
+}
+
+model WorkspaceMember {
+  id          String   @id @default(cuid())
+  workspaceId String
+  userId      String
+  role        Role     @default(VIEWER)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, userId])
+}
+
+model Collection {
+  id              String   @id @default(cuid())
+  workspaceId     String
+  name            String
+  slug            String
+  description     String?
+  coverStorageKey String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  workspace    Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  publications Publication[]
+
+  @@unique([workspaceId, slug])
+}
+
+model Publication {
+  id               String            @id @default(cuid())
+  workspaceId      String
+  collectionId     String?
+  title            String
+  subtitle         String?
+  slug             String
+  issue            String?
+  description      String?
+  publicationDate  DateTime?         @db.Date
+  language         String            @default("en")
+  status           PublicationStatus @default(DRAFT)
+  /// Listed in the public directory at "/" (unlisted publications are still reachable by URL).
+  listed           Boolean           @default(true)
+  allowDownload    Boolean           @default(false)
+  currentVersionId String?           @unique
+  /// Denormalised VIEW counter for sorting; detailed numbers come from AnalyticsEvent.
+  viewCount        Int               @default(0)
+  createdById      String?
+  updatedById      String?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  publishedAt      DateTime?
+  archivedAt       DateTime?
+
+  workspace      Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  collection     Collection?          @relation(fields: [collectionId], references: [id], onDelete: SetNull)
+  currentVersion PublicationVersion?  @relation("CurrentVersion", fields: [currentVersionId], references: [id], onDelete: SetNull)
+  versions       PublicationVersion[] @relation("Versions")
+  createdBy      User?                @relation("PublicationCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy      User?                @relation("PublicationUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  activity       ActivityLog[]
+  analytics      AnalyticsEvent[]
+
+  @@unique([workspaceId, slug])
+  @@index([workspaceId, status])
+  @@index([workspaceId, updatedAt])
+}
+
+model PublicationVersion {
+  id             String   @id @default(cuid())
+  publicationId  String
+  versionNumber  Int
+  storageKey     String
+  coverKey       String?
+  fileName       String
+  fileSize       Int
+  sha256         String
+  pageCount      Int
+  /// Largest page box in PDF points; all pages are shown inside this box without distortion.
+  pageWidth      Float
+  pageHeight     Float
+  aspectRatio    Float
+  mixedPageSizes Boolean  @default(false)
+  uploadedById   String?
+  createdAt      DateTime @default(now())
+
+  publication Publication  @relation("Versions", fields: [publicationId], references: [id], onDelete: Cascade)
+  currentOf   Publication? @relation("CurrentVersion")
+  uploadedBy  User?        @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  @@unique([publicationId, versionNumber])
+}
+
+/// A validated PDF waiting to become a publication version (wizard step 1 / replace PDF).
+model Upload {
+  id             String    @id @default(cuid())
+  workspaceId    String
+  storageKey     String
+  coverKey       String?
+  fileName       String
+  fileSize       Int
+  sha256         String
+  pageCount      Int
+  pageWidth      Float
+  pageHeight     Float
+  aspectRatio    Float
+  mixedPageSizes Boolean   @default(false)
+  createdById    String
+  createdAt      DateTime  @default(now())
+  consumedAt     DateTime?
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdBy User      @relation(fields: [createdById], references: [id], onDelete: Cascade)
+}
+
+model ActivityLog {
+  id            String         @id @default(cuid())
+  workspaceId   String
+  userId        String?
+  publicationId String?
+  action        ActivityAction
+  /// Snapshot data (e.g. title, version numbers) so entries stay readable after deletes.
+  metadata      Json?
+  createdAt     DateTime       @default(now())
+
+  workspace   Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user        User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+  publication Publication? @relation(fields: [publicationId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, createdAt])
+  @@index([publicationId, createdAt])
+}
+
+model AnalyticsEvent {
+  id            String             @id @default(cuid())
+  publicationId String
+  versionNumber Int?
+  eventType     AnalyticsEventType
+  sessionId     String
+  pageNumber    Int?
+  deviceType    String?
+  country       String?
+  referrer      String?
+  createdAt     DateTime           @default(now())
+
+  publication Publication @relation(fields: [publicationId], references: [id], onDelete: Cascade)
+
+  @@index([publicationId, eventType, createdAt])
+  @@index([publicationId, sessionId])
+}
+
+/// A video podcast episode (e.g. Xtalks). Shown on the homepage and /podcasts once PUBLISHED.
+model Podcast {
+  id              String        @id @default(cuid())
+  workspaceId     String
+  title           String
+  slug            String
+  subtitle        String?
+  guest           String?
+  description     String?
+  /// Private storage key of the uploaded thumbnail (served via /api/public/podcasts/[id]/thumbnail).
+  thumbnailKey    String?
+  /// Full YouTube URL (watch, youtu.be, shorts or embed). Null until the episode is online.
+  youtubeUrl      String?
+  publicationDate DateTime?     @db.Date
+  status          ContentStatus @default(DRAFT)
+  publishedAt     DateTime?
+  createdById     String?
+  updatedById     String?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdBy User?     @relation("PodcastCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy User?     @relation("PodcastUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@unique([workspaceId, slug])
+  @@index([workspaceId, status, publicationDate])
+}
+
+/// A social media post card (initially Instagram) linking to the original post.
+model SocialPost {
+  id              String         @id @default(cuid())
+  workspaceId     String
+  platform        SocialPlatform @default(INSTAGRAM)
+  title           String?
+  caption         String?
+  /// Private storage key of the cached post image (served via /api/public/social/[id]/image).
+  imageKey        String?
+  /// The original post on the platform; opened in a new tab.
+  externalUrl     String
+  publicationDate DateTime?      @db.Date
+  status          ContentStatus  @default(DRAFT)
+  publishedAt     DateTime?
+  createdById     String?
+  updatedById     String?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdBy User?     @relation("SocialPostCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy User?     @relation("SocialPostUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, status, publicationDate])
+}

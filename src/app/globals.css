@@ -1,0 +1,100 @@
+/* BAMX Marketing Hub — design tokens and base styles (BAMX brand: ink, navy,
+   copper, paper; Geist + Libre Caslon Display).
+   Brand values (accent, viewer background) can be overridden per workspace in
+   Admin › Settings; they are injected as CSS variables at runtime. */
+
+:root {
+  /* Surfaces */
+  --bg: #f5f4f0;
+  --surface: #ffffff;
+  --surface-2: #fbfaf7;
+  --surface-sunken: #f1eee8;
+
+  /* Ink */
+  --ink: #222223;
+  --ink-2: #3b3a37;
+  --muted: #6b6963;
+  --faint: #8f8c85;
+
+  /* Lines */
+  --line: #e7e3db;
+  --line-strong: #d5cfc3;
+
+  /* Brand */
+  --accent: #b98266;
+  --accent-ink: #8c5b42;
+  --accent-soft: #f5ece6;
+  --navy: #142b33;
+
+  /* States */
+  --success: #2e6a45;
+  --success-soft: #e6f0e9;
+  --warning: #85600f;
+  --warning-soft: #f6eedb;
+  --danger: #a3372b;
+  --danger-soft: #f8e8e5;
+  --info: #3e5671;
+  --info-soft: #e8edf3;
+
+  /* Shape */
+  --radius-sm: 4px;
+  --radius: 6px;
+  --radius-lg: 10px;
+  --shadow-sm: 0 1px 2px rgba(22, 20, 16, .05);
+  --shadow: 0 1px 2px rgba(22, 20, 16, .04), 0 10px 28px rgba(22, 20, 16, .06);
+  --shadow-lg: 0 28px 70px rgba(22, 20, 16, .16);
+  --focus-ring: 0 0 0 3px rgba(185, 130, 102, .35);
+
+  /* Type */
+  --font-sans: "Geist", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font-serif: "Libre Caslon Display", "Times New Roman", serif;
+  --text-xs: 11px;
+  --text-sm: 13px;
+  --text: 14px;
+  --text-lg: 16px;
+
+  /* Layout */
+  --sidebar-width: 240px;
+  --topbar-height: 64px;
+
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; min-width: 320px; }
+body {
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: var(--text);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+a { color: inherit; }
+img { max-width: 100%; }
+h1, h2, h3, h4 { margin: 0; font-weight: 600; letter-spacing: -.01em; }
+p { margin: 0; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Headings/regions focused programmatically (for screen readers) need no ring. */
+[tabindex="-1"]:focus { outline: none; }
+
+.visually-hidden {
+  position: absolute !important;
+  width: 1px; height: 1px;
+  padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0);
+  white-space: nowrap; border: 0;
+}
+
+.skip-link {
+  position: absolute; left: 12px; top: -48px; z-index: 1000;
+  padding: 10px 14px; background: var(--ink); color: #fff; text-decoration: none; border-radius: var(--radius);
+}
+.skip-link:focus { top: 12px; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+}

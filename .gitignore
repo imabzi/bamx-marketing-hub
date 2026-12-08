@@ -1,0 +1,37 @@
+# Dependencies and build output
+node_modules
+.next
+out
+dist
+*.tsbuildinfo
+next-env.d.ts
+
+# Generated at install time (prisma generate, scripts/copy-pdfjs-assets.mjs)
+src/generated
+public/pdfjs
+
+# Secrets — real environment files never go into Git (the template does)
+.env
+.env.*
+!.env.example
+*.pem
+*-PRIVATE.*
+
+# Vercel project link and pulled environment files
+.vercel
+
+# Local data: uploaded PDFs, the development database, imports
+/storage
+/.dev-db
+/.dev-db-*
+/imports
+
+# Backups contain personal data (users, activity) — never commit
+/backups
+
+# Logs and tooling
+*.log
+npm-debug.log*
+.playwright-mcp
+.DS_Store
+.vscode

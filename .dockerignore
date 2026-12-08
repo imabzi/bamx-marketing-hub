@@ -1,0 +1,29 @@
+# Keep the Docker build context small and free of secrets and personal data.
+node_modules
+.next
+.git
+.vercel
+.vscode
+.playwright-mcp
+
+# Secrets (any folder)
+**/.env
+**/.env.*
+!.env.example
+
+# Local data — never baked into an image
+storage
+.dev-db
+.dev-db-*
+backups
+imports
+
+# Generated at install/build time
+public/pdfjs
+src/generated
+*.tsbuildinfo
+next-env.d.ts
+*.log
+
+Dockerfile
+docker-compose.yml

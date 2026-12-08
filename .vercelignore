@@ -1,0 +1,18 @@
+# Never upload local data, secrets or build output to Vercel
+.env
+.env.*
+!.env.example
+*-PRIVATE.*
+*.pem
+.vercel
+/.dev-db
+/.dev-db-*
+/storage
+/backups
+/imports
+.next
+node_modules
+*.tsbuildinfo
+*.log
+.playwright-mcp
+.vscode
