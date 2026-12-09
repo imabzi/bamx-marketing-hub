@@ -60,7 +60,7 @@ try {
   await client.connect();
 } catch (error) {
   console.error(`[verify] Cannot connect to ${new URL(connectionString).host}: ${error.message}`);
-  console.error('[verify] Start the database first (npm run dev:all or npm run db:dev).');
+  console.error('[verify] Start the database first (npm run dev).');
   process.exit(1);
 }
 const q = async (sql, params) => (await client.query(sql, params)).rows;

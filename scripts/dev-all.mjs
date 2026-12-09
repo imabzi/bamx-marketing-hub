@@ -1,24 +1,34 @@
-// One-command local development: starts the local PostgreSQL (if needed), waits
-// until it answers queries, applies pending migrations, then runs `next dev`.
-// Ctrl+C stops Next.js and then shuts the database down cleanly (only if this
-// script started it).
+// `npm run dev` — the one command for LOCAL development: starts the local PostgreSQL
+// (if needed), waits until it answers queries, applies pending migrations, checks
+// that the publications and their PDF/cover files are present, then runs `next dev`
+// (directly, never through npm, so there is no script recursion). Ctrl+C stops
+// Next.js and then shuts the database down cleanly (only if this script started it).
+// Next.js alone (database managed elsewhere): `npm run dev:web`.
 //
-//   npm run dev:all                  # http://localhost:3000
-//   npm run dev:all -- --port 3001   # another app port (or set PORT)
-//   npm run dev:all -- --keep-db     # leave the database running on exit
-//   npm run dev:all -- --check       # diagnose only: start nothing, change nothing
-//   npm run dev:all -- --restore "<backup folder>"
-//                                    # new computer: import a db-backup.mjs folder (records
-//                                    # + files) into the LOCAL database, insert-only, verified
+//   npm run dev                  # http://localhost:3000
+//   npm run dev -- --port 3001   # another app port (or set PORT)
+//   npm run dev -- --keep-db     # leave the database running on exit
+//   npm run dev -- --check       # diagnose only: start nothing, change nothing
+//   npm run dev -- --restore "<backup folder>"
+//                                # one-time setup on a new computer: import a db-backup.mjs
+//                                # folder (records + files) into the LOCAL database
+//                                # (insert-only, verified). Alternatively set
+//                                # DEV_DB_RESTORE_FROM="<backup folder>" in .env: it is used
+//                                # automatically while the local database has no workspace.
+//   npm run dev -- --init-empty  # deliberately start with an EMPTY database (then db:seed)
+//   npm run dev -- --skip-asset-check   # start even if publication files are missing
 //
 // The database is managed only when DATABASE_URL points at this machine on
 // DEV_DB_PORT (default 54329). For any other DATABASE_URL the script just waits
-// for that database and never starts, stops or migrates it.
+// for that database and never starts, stops or migrates it. Production never runs
+// this script: it uses `npm run build` + the standalone server (or Vercel) with its
+// own persistent database and storage.
 //
-// Safety: the database is never reset, dropped or overwritten. On a brand-new
-// machine an empty ./.dev-db is created; existing data directories are reused.
+// Safety: the database is never reset, dropped or overwritten, and an empty database
+// is never created silently: without existing data the script stops and explains the
+// one-time restore (or --init-empty). Existing data directories are always reused.
 import { spawn, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import net from 'node:net';
 import os from 'node:os';
@@ -36,13 +46,23 @@ const argValue = (name) => {
 };
 const checkOnly = args.includes('--check');
 const keepDb = args.includes('--keep-db');
+const initEmpty = args.includes('--init-empty');
+const skipAssetCheck = args.includes('--skip-asset-check');
+const explicitRestore = argValue('--restore');
+/** Backup to restore on first start: --restore, or DEV_DB_RESTORE_FROM from .env (read after preflight). */
+const restoreSource = () => explicitRestore || process.env.DEV_DB_RESTORE_FROM || undefined;
+const SETUP_HINT =
+  'One-time setup on a new computer: restore the delivered data with\n' +
+  '    npm run dev -- --restore "<path>\\handover-verified-2026-12-09T08-41-31"\n' +
+  '  or set DEV_DB_RESTORE_FROM="<that path>" in .env and run `npm run dev` again (README-HANDOVER.md §6.3).\n' +
+  '  For a deliberately empty development database instead: `npm run dev -- --init-empty`, then `npm run db:seed`.';
 
 // ── Output ───────────────────────────────────────────────────────────────────
 const color = process.stdout.isTTY && !process.env.NO_COLOR;
 const paint = (code, text) => (color ? `\x1b[${code}m${text}\x1b[0m` : text);
-const log = (msg) => console.log(`${paint('36', '[dev:all]')} ${msg}`);
-const ok = (msg) => console.log(`${paint('36', '[dev:all]')} ${paint('32', '✔')} ${msg}`);
-const warn = (msg) => console.warn(`${paint('36', '[dev:all]')} ${paint('33', 'WARNING:')} ${msg}`);
+const log = (msg) => console.log(`${paint('36', '[dev]')} ${msg}`);
+const ok = (msg) => console.log(`${paint('36', '[dev]')} ${paint('32', '✔')} ${msg}`);
+const warn = (msg) => console.warn(`${paint('36', '[dev]')} ${paint('33', 'WARNING:')} ${msg}`);
 class StartupError extends Error {
   constructor(message, hint) {
     super(message);
@@ -71,6 +91,12 @@ function preflight() {
   // Same files, order and `$` handling as Next.js itself (.env.development.local > .env.local > .env.development > .env).
   const { loadEnvConfig } = createRequire(require.resolve('next/package.json'))('@next/env');
   loadEnvConfig(root, true, { info: () => {}, error: (...m) => console.error(...m) });
+  if (process.env.NODE_ENV === 'production') {
+    fail(
+      '`npm run dev` is the LOCAL development command and never runs with NODE_ENV=production.',
+      'Production: `npm run build`, then `node .next/standalone/server.js` (or Docker / Vercel) with its own database and storage (README-HANDOVER.md §14).',
+    );
+  }
   if (!process.env.DATABASE_URL) fail('DATABASE_URL is not set.', 'Add DATABASE_URL to .env (see .env.example).');
   let url;
   try {
@@ -171,9 +197,9 @@ async function pgBinaries() {
   const platform = { win32: 'windows', darwin: 'darwin', linux: 'linux' }[process.platform];
   const name = `@embedded-postgres/${platform}-${os.arch()}`;
   try {
-    const { pg_ctl } = await import(name);
-    if (!existsSync(pg_ctl)) throw new Error(`missing ${pg_ctl}`);
-    return { pg_ctl };
+    const { pg_ctl, initdb } = await import(name);
+    if (!existsSync(pg_ctl) || !existsSync(initdb)) throw new Error(`missing ${pg_ctl}`);
+    return { pg_ctl, initdb };
   } catch (error) {
     fail(`PostgreSQL binaries for ${process.platform}-${os.arch()} were not found (${name}).`, `Run \`npm ci\` again. Details: ${error.message}`);
   }
@@ -234,8 +260,8 @@ async function manageLocalDatabase(url, port) {
     }
     if (result.code === '28P01' || result.code === '28000') {
       fail(
-        `Port ${port} is used by a different PostgreSQL server: it rejected the credentials in DATABASE_URL.`,
-        `Stop that server, or use another port: set DEV_DB_PORT="54330" and change the port in DATABASE_URL to 54330 (both in .env).`,
+        `The PostgreSQL on port ${port} rejected the user name/password in DATABASE_URL.`,
+        `The local database uses bamx / bamx (see .env.example): correct DATABASE_URL in .env. If a different PostgreSQL uses this port, stop it or move this project to another port: set DEV_DB_PORT="54330" and use port 54330 in DATABASE_URL.`,
       );
     }
     // Not answering. Is it OUR server (same data directory, same port)?
@@ -254,7 +280,7 @@ async function manageLocalDatabase(url, port) {
     const reason = explainDbError(result, url);
     if (checkOnly) {
       warn(`The project's PostgreSQL (PID ${lock.pid}) is running but not answering: ${reason}`);
-      warn('`npm run dev:all` would restart it with a clean fast shutdown (no data is lost).');
+      warn('`npm run dev` would restart it with a clean fast shutdown (no data is lost).');
       return { ...state, reused: true, unhealthy: true };
     }
     warn(`The project's PostgreSQL (PID ${lock.pid}) is running but not answering: ${reason}`);
@@ -263,18 +289,21 @@ async function manageLocalDatabase(url, port) {
     if (stop.status !== 0) {
       warn(`Fast shutdown did not finish (${stop.output}); trying immediate shutdown (PostgreSQL recovers from its WAL on the next start).`);
       stop = pgCtl(pg_ctl, ['stop', '-D', dataDir, '-m', 'immediate', '-w', '-t', '30']);
-      if (stop.status !== 0) fail(`Could not stop the unresponsive PostgreSQL (PID ${lock.pid}): ${stop.output}`, `Stop it manually (Task Manager → postgres.exe, or \`taskkill /PID ${lock.pid} /T\`), then run \`npm run dev:all\` again.`);
+      if (stop.status !== 0) fail(`Could not stop the unresponsive PostgreSQL (PID ${lock.pid}): ${stop.output}`, `Stop it manually (Task Manager → postgres.exe, or \`taskkill /PID ${lock.pid} /T\`), then run \`npm run dev\` again.`);
     }
     ok('Unresponsive database stopped.');
   }
 
   if (checkOnly) {
-    log(`Nothing is running on port ${port}; \`npm run dev:all\` would start PostgreSQL from ${dataDir}.`);
+    if (!existsSync(path.join(dataDir, 'PG_VERSION')) && !restoreSource() && !initEmpty) {
+      fail(`No local database found (${path.relative(root, dataDir) || dataDir} does not exist).`, SETUP_HINT);
+    }
+    log(`Nothing is running on port ${port}; \`npm run dev\` would start PostgreSQL from ${dataDir}.`);
     return { ...state, reused: true };
   }
 
   // 2b. Start our own server.
-  const { pg_ctl } = await pgBinaries();
+  const { pg_ctl, initdb } = await pgBinaries();
   state.pg_ctl = pg_ctl;
   mkdirSync(path.dirname(logFile), { recursive: true });
 
@@ -282,10 +311,21 @@ async function manageLocalDatabase(url, port) {
     if (existsSync(dataDir) && readdirSync(dataDir).length) {
       fail(`${dataDir} exists but is not a PostgreSQL data directory.`, 'Move that folder away (do not delete it before checking its contents), then run again.');
     }
-    log('First run on this computer: creating an empty local database cluster (UTF-8)…');
-    const { default: EmbeddedPostgres } = await import('embedded-postgres');
-    const init = new EmbeddedPostgres({ databaseDir: dataDir, user, password, port, persistent: true, initdbFlags: ['--encoding=UTF8', '--locale=C'], onLog: () => {} });
-    await init.initialise();
+    // Never create an empty database silently: the publications would just be missing.
+    if (!restoreSource() && !initEmpty) {
+      fail(`No local database found (${path.relative(root, dataDir) || dataDir} does not exist), so the publications cannot be shown.`, SETUP_HINT);
+    }
+    log(`First run on this computer: creating the local database cluster (UTF-8)${restoreSource() ? ' for the restore' : ', EMPTY (--init-empty)'}…`);
+    // Always UTF-8: on Windows initdb would otherwise use the system code page
+    // (e.g. WIN1252), which cannot store Arabic or other non-Latin text.
+    const pwFile = path.join(os.tmpdir(), `bamx-initdb-${process.pid}.pw`);
+    writeFileSync(pwFile, `${password}\n`, { mode: 0o600 });
+    try {
+      const init = spawnSync(initdb, [`--pgdata=${dataDir}`, `--username=${user}`, `--pwfile=${pwFile}`, '--auth=scram-sha-256', '--encoding=UTF8', '--locale=C'], { encoding: 'utf8', windowsHide: true });
+      if (init.status !== 0) fail(`Creating the database cluster failed: ${`${init.stdout || ''}${init.stderr || ''}`.trim() || init.error?.message}`);
+    } finally {
+      rmSync(pwFile, { force: true });
+    }
     ok('Database cluster created.');
   }
 
@@ -355,23 +395,70 @@ async function checkSchema(url, managed, schemaOnly = false) {
     } else {
       log(`Applying ${pending.length} pending migration(s) with \`prisma migrate deploy\` (adds tables/columns, never resets data)…`);
       const run = spawnSync(process.execPath, [require.resolve('prisma/build/index.js'), 'migrate', 'deploy'], { stdio: 'inherit', env: process.env });
-      if (run.status !== 0) fail('`prisma migrate deploy` failed (see the output above).', 'Fix the reported problem, then run `npm run dev:all` again.');
+      if (run.status !== 0) fail('`prisma migrate deploy` failed (see the output above).', 'Fix the reported problem, then run `npm run dev` again.');
       ok('Database schema is up to date.');
     }
   } else {
     ok(`Database schema is up to date (${applied.length} migrations).`);
   }
   if (schemaOnly) return;
+}
 
+async function findWorkspace(url) {
   const slug = process.env.WORKSPACE_SLUG || 'bamx';
   const ws = await query(url.href, `SELECT id FROM "Workspace" WHERE slug = $1`, [slug]);
-  if (!ws.ok || !ws.rows.length) {
-    warn(`The database has no workspace "${slug}" yet, so the site will be empty and sign-in impossible.`);
-    warn('Restore the delivered backup (README-HANDOVER.md › Database restoration) or create a fresh one with `npm run db:seed`.');
-    return;
+  return { slug, id: ws.ok ? ws.rows[0]?.id : undefined };
+}
+
+/** The data the site needs: the workspace (stop if missing) and its publications. */
+async function checkData(url) {
+  const { slug, id } = await findWorkspace(url);
+  if (!id) {
+    if (initEmpty) {
+      warn(`The database has no workspace "${slug}" (--init-empty): run \`npm run db:seed\` in a second terminal, or restore the delivered backup.`);
+      return;
+    }
+    fail(`The database has no workspace "${slug}": it is empty, so the publications and sign-in would be missing.`, SETUP_HINT);
   }
-  const counts = await query(url.href, `SELECT (SELECT count(*)::int FROM "Publication" WHERE "workspaceId" = $1 AND status = 'PUBLISHED') AS published, (SELECT count(*)::int FROM "WorkspaceMember" WHERE "workspaceId" = $1) AS members`, [ws.rows[0].id]);
-  if (counts.ok) ok(`Workspace "${slug}": ${counts.rows[0].published} published publication(s), ${counts.rows[0].members} member(s).`);
+  const counts = await query(url.href, `SELECT (SELECT count(*)::int FROM "Publication" WHERE "workspaceId" = $1 AND status = 'PUBLISHED') AS published, (SELECT count(*)::int FROM "WorkspaceMember" WHERE "workspaceId" = $1) AS members`, [id]);
+  if (!counts.ok) fail(`Cannot read the publications: ${counts.message}`);
+  const { published, members } = counts.rows[0];
+  ok(`Workspace "${slug}": ${published} published publication(s), ${members} member(s).`);
+  if (!published) warn('No publication is published: the Digital Publications page will be empty.');
+}
+
+/**
+ * Every published publication's current PDF and cover must exist in local storage with
+ * the recorded size; otherwise the covers/flipbooks would break. Stops with a clear error.
+ */
+async function checkAssets(url) {
+  const provider = (process.env.STORAGE_PROVIDER || 'local').toLowerCase();
+  if (provider !== 'local') return ok(`Storage provider: ${provider} (files are not on this disk; not checked here).`);
+  const dir = path.resolve(process.env.STORAGE_LOCAL_DIR || './storage');
+  const rows = await query(
+    url.href,
+    `SELECT p.slug, v."storageKey", v."coverKey", v."fileSize" FROM "Publication" p JOIN "PublicationVersion" v ON v.id = p."currentVersionId" WHERE p.status = 'PUBLISHED' ORDER BY p.slug`,
+  );
+  if (!rows.ok) fail(`Cannot read the publication files list: ${rows.message}`);
+  const missing = [];
+  for (const r of rows.rows) {
+    const pdf = path.join(dir, ...r.storageKey.split('/'));
+    if (!existsSync(pdf)) missing.push(`${r.slug}: PDF ${r.storageKey}`);
+    else if (statSync(pdf).size !== r.fileSize) missing.push(`${r.slug}: PDF has the wrong size (damaged or incomplete copy)`);
+    if (r.coverKey && !existsSync(path.join(dir, ...r.coverKey.split('/')))) missing.push(`${r.slug}: cover ${r.coverKey}`);
+  }
+  if (missing.length) {
+    if (skipAssetCheck) {
+      warn(`${missing.length} publication file(s) missing in ${dir} (--skip-asset-check): ${missing.slice(0, 3).join('; ')}`);
+      return;
+    }
+    fail(
+      `${missing.length} publication file(s) are missing in ${dir}:\n    ${missing.slice(0, 6).join('\n    ')}`,
+      'Restore the delivered files: `npm run dev -- --restore "<backup folder>"` (copies files/ into storage, never overwrites), ' +
+        'or copy <backup folder>\\files\\* into the storage folder. Check STORAGE_LOCAL_DIR in .env. To start anyway: `npm run dev -- --skip-asset-check`.',
+    );
+  }
+  ok(`Publication files present: ${rows.rows.length} PDF(s) with covers in ${path.relative(root, dir) || dir}.`);
 }
 
 /**
@@ -402,24 +489,16 @@ function restoreBackup(url, managed, dir) {
   ok('Backup restored and verified.');
 }
 
-function checkStorage() {
-  const provider = (process.env.STORAGE_PROVIDER || 'local').toLowerCase();
-  if (provider !== 'local') return ok(`Storage provider: ${provider}.`);
-  const dir = path.resolve(process.env.STORAGE_LOCAL_DIR || './storage');
-  if (!existsSync(dir)) warn(`Local storage folder ${dir} does not exist: PDFs and covers will be missing. Restore the delivered files (README-HANDOVER.md › PDF and image storage).`);
-  else ok(`Local storage: ${path.relative(root, dir) || dir}`);
-}
-
 // ── 4. Next.js ───────────────────────────────────────────────────────────────
 async function checkAppPort(port) {
   if (!(await portOpen(port, 'localhost')) && !(await portOpen(port, '127.0.0.1'))) return;
   const health = await fetch(`http://localhost:${port}/api/health`, { signal: AbortSignal.timeout(3000) }).then((r) => r.json()).catch(() => null);
   if (health?.status) {
-    fail(`The app is already running at http://localhost:${port} (another terminal?).`, 'Use that one, or stop it first, or start a second copy with `npm run dev:all -- --port 3001`.');
+    fail(`The app is already running at http://localhost:${port} (another terminal?).`, 'Use that one, or stop it first, or start a second copy with `npm run dev -- --port 3001`.');
   }
   const pid = listenerPid(port);
   const name = processName(pid);
-  fail(`Port ${port} is already in use${pid ? ` by PID ${pid}${name ? ` (${name})` : ''}` : ''}.`, `Close that program, or use another port: \`npm run dev:all -- --port 3001\`.`);
+  fail(`Port ${port} is already in use${pid ? ` by PID ${pid}${name ? ` (${name})` : ''}` : ''}.`, `Close that program, or use another port: \`npm run dev -- --port 3001\`.`);
 }
 
 function killTree(child) {
@@ -476,14 +555,14 @@ try {
   }
 
   if (!(managed && checkOnly && !(await portOpen(devDbPort)))) {
-    const restoreDir = argValue('--restore');
-    if (restoreDir && !checkOnly) {
-      await checkSchema(url, managed, true);
-      restoreBackup(url, managed, restoreDir);
-    }
-    await checkSchema(url, managed);
+    await checkSchema(url, managed, true);
+    // Restore: always with an explicit --restore (insert-only, safe to repeat);
+    // from DEV_DB_RESTORE_FROM only while the database has no workspace yet.
+    const source = explicitRestore || (!(await findWorkspace(url)).id ? process.env.DEV_DB_RESTORE_FROM : undefined);
+    if (source && !checkOnly) restoreBackup(url, managed, source);
+    await checkData(url);
+    await checkAssets(url);
   }
-  checkStorage();
 
   const appPort = Number(argValue('--port') || process.env.PORT || 3000);
   await checkAppPort(appPort);
@@ -491,6 +570,24 @@ try {
     ok(`App port ${appPort} is free.`);
     log('Diagnosis complete.');
     process.exit(0);
+  }
+
+  // Sign-in callbacks and public links use APP_URL / PUBLIC_BASE_URL. When they point at
+  // this machine on another port (e.g. the default :3000 while --port 3001 is used),
+  // sign-in would redirect to the wrong port, so follow the port actually used.
+  for (const name of ['APP_URL', 'PUBLIC_BASE_URL', 'NEXTAUTH_URL']) {
+    const value = process.env[name];
+    if (!value) continue;
+    try {
+      const u = new URL(value);
+      if (['localhost', '127.0.0.1'].includes(u.hostname) && Number(u.port || 80) !== appPort) {
+        u.port = String(appPort);
+        process.env[name] = u.origin;
+        log(`${name} follows the app port for this run: ${u.origin}`);
+      }
+    } catch {
+      /* not a URL: leave it to the app's own validation */
+    }
   }
 
   log(`Starting Next.js on http://localhost:${appPort} …`);
@@ -508,16 +605,16 @@ try {
       if (misses >= 2) ok('Database is answering again.');
       misses = 0;
     } else if (++misses === 2) {
-      warn(`The database stopped answering (${explainDbError(r, url)}). Pages that read data will fail. Stop with Ctrl+C and run \`npm run dev:all\` again.`);
+      warn(`The database stopped answering (${explainDbError(r, url)}). Pages that read data will fail. Stop with Ctrl+C and run \`npm run dev\` again.`);
     }
   }, 15000);
   monitor.unref();
 } catch (error) {
   if (error instanceof StartupError) {
-    console.error(`\n${paint('31', '[dev:all] ERROR:')} ${error.message}`);
-    if (error.hint) console.error(`${paint('33', '[dev:all] What to do:')} ${error.hint}\n`);
+    console.error(`\n${paint('31', '[dev] ERROR:')} ${error.message}`);
+    if (error.hint) console.error(`${paint('33', '[dev] What to do:')} ${error.hint}\n`);
   } else {
-    console.error(`\n${paint('31', '[dev:all] Unexpected error:')}`, error);
+    console.error(`\n${paint('31', '[dev] Unexpected error:')}`, error);
   }
   if (shuttingDown) process.exit(1);
   shutdown(1);

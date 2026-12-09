@@ -22,14 +22,24 @@ Publishing in the Admin is all it takes: the public pages read published publica
 Requirements: Node.js 22.13+ (or 24). No Docker or PostgreSQL install needed.
 
 ```bash
-npm install                 # also generates the Prisma client and copies PDF.js assets
+npm ci                      # exact lockfile versions; also generates the Prisma client and copies PDF.js assets
 cp .env.example .env        # then set AUTH_SECRET (any long random string)
 
-npm run db:dev              # terminal 1 — local PostgreSQL (embedded, data in ./.dev-db)
-npx prisma migrate deploy   # terminal 2 — create tables
-npm run db:seed             #             — BAMX workspace, dev users, sample collections
-npm run dev                 #             — http://localhost:3000
+npm run dev                 # THE command: starts the local PostgreSQL (or reuses a running one),
+                            # waits until it answers, applies pending migrations, checks that the
+                            # publications and their PDF/cover files exist, then runs Next.js on
+                            # http://localhost:3000. Ctrl+C stops both cleanly.
 ```
+
+**One-time setup on a new computer:** the local database and the PDF files come from the delivered backup (not from Git/ZIP). Either run once
+
+```bash
+npm run dev -- --restore "<path to the delivered backup folder>"
+```
+
+or put `DEV_DB_RESTORE_FROM="<path to the delivered backup folder>"` in `.env`; plain `npm run dev` then restores automatically while the local database is still empty. `npm run dev` never creates an empty database silently: without data it stops and explains this setup. A deliberately empty database: `npm run dev -- --init-empty`, then `npm run db:seed`. Details: README-HANDOVER.md §6.
+
+Next.js alone (database running elsewhere): `npm run dev:web`.
 
 Sign in at <http://localhost:3000/admin> with a development user (shown only when `DEV_AUTH_ENABLED=true` and never in production):
 
@@ -43,10 +53,14 @@ Uploaded files go to `./storage` (private, git-ignored). Already have PostgreSQL
 
 | Script | |
 |---|---|
-| `npm run dev` / `build` | Next.js (production server: `node .next/standalone/server.js`, see README-HANDOVER §14) |
+| `npm run dev` | **Local development:** PostgreSQL + Next.js in one command (`--port`, `--restore <backup>`, `--check`, `--keep-db`, `--init-empty`, `--skip-asset-check`). `npm run dev:all` is an alias |
+| `npm run dev:web` | Next.js development server only (`next dev`); the database must already run |
+| `npm run build` | Production build (production server: `node .next/standalone/server.js`, see README-HANDOVER §14; never starts a database) |
 | `npm run typecheck` | TypeScript check |
 | `npm run lint` | ESLint (Next.js core-web-vitals + TypeScript rules) |
-| `npm run db:dev` | Embedded local PostgreSQL |
+| `npm run db:dev` | Embedded local PostgreSQL only |
+| `npm run db:verify` | Read-only check of the database and of every stored PDF/cover (size + SHA-256) |
+| `npm run db:backup -- <label>` | Same as `node scripts/db-backup.mjs <label>` |
 | `npm run db:migrate` | Apply migrations (`prisma migrate deploy`) |
 | `npm run db:migrate:dev -- --name x` | Create a migration after editing `prisma/schema.prisma` |
 | `npm run db:seed` | Idempotent seed |
